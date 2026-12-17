@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Landslide Early Warning System — IoT Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap"
+    rel="stylesheet"
+  />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 20h18L13 4 8 14l-2-3-3 9z" />
+          </svg>
+        </div>
+        <div>
+          <h1>Landslide Early Warning System</h1>
+          <p class="subtitle">
+            ESP32 Telemetry &bull; Broker <code>{{ mqtt_broker }}:{{ mqtt_port }}</code>
+          </p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div id="mqttBadge" class="status-pill disconnected">
+          <span class="dot"></span>
+          <span id="mqttBadgeText">MQTT Connecting...</span>
+        </div>
+        <div class="poll-pill" title="Polling otomatis setiap 2 detik">
+          <span class="pulse-dot"></span>
+          <span>Live 2s</span>
+        </div>
+        <a id="exportCsvBtn" href="/api/export/csv" class="btn btn-primary">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          Export CSV
+        </a>
+      </div>
+    </header>
+
+    <!-- Status Banner -->
+    <section id="alertBanner" class="alert-banner status-aman">
+      <div class="alert-left">
+        <span class="alert-label">STATUS PERINGATAN DINI</span>
+        <div class="alert-title-row">
+          <h2 id="currentStatus">MENUNGGU DATA</h2>
+          <span id="lastUpdateText" class="last-update">Belum ada data sensor</span>
+        </div>
+      </div>
+      <div class="alert-metrics">
+        <div class="mini-stat">
+          <span>Total Log</span>
+          <strong id="statTotalRecords">0</strong>
+        </div>
+        <div class="mini-stat">
+          <span>Max Moisture</span>
+          <strong id="statMaxMoisture">0.0%</strong>
+        </div>
+        <div class="mini-stat">
+          <span>Max Δ Tilt</span>
+          <strong id="statMaxTilt">0.00°</strong>
+        </div>
+      </div>
+    </section>
+
+    <!-- KPI Cards -->
+    <section class="kpi-grid">
+      <article class="kpi-card">
+        <div class="kpi-header">
+          <span class="kpi-title">Kelembaban Tanah</span>
+          <span class="kpi-tag">Moisture</span>
+        </div>
+        <div class="kpi-value"><span id="valMoisture">--</span><small>%</small></div>
+        <div class="progress-track">
+          <div id="moistureBar" class="progress-fill" style="width: 0%"></div>
+        </div>
+        <div class="kpi-footer">ADC Raw: <code id="valSoilRaw">--</code></div>
+      </article>
+
+      <article class="kpi-card">
+        <div class="kpi-header">
+          <span class="kpi-title">Kemiringan Total</span>
+          <span class="kpi-tag">Δ Tilt</span>
+        </div>
+        <div class="kpi-value"><span id="valDeltaTilt">--</span><small>°</small></div>
+        <div class="kpi-footer">Ambang pergeseran lereng</div>
+      </article>
+
+      <article class="kpi-card">
+        <div class="kpi-header">
+          <span class="kpi-title">Delta Pitch</span>
+          <span class="kpi-tag">Sumbu X</span>
+        </div>
+        <div class="kpi-value"><span id="valDeltaPitch">--</span><small>°</small></div>
+        <div class="kpi-footer">Perubahan sudut depan-belakang</div>
+      </article>
+
+      <article class="kpi-card">
+        <div class="kpi-header">
+          <span class="kpi-title">Delta Roll</span>
+          <span class="kpi-tag">Sumbu Y</span>
+        </div>
+        <div class="kpi-value"><span id="valDeltaRoll">--</span><small>°</small></div>
+        <div class="kpi-footer">Perubahan sudut kiri-kanan</div>
+      </article>
+
+      <article class="kpi-card">
+        <div class="kpi-header">
+          <span class="kpi-title">Suhu Lingkungan</span>
+          <span class="kpi-tag">BMP/DHT</span>
+        </div>
+        <div class="kpi-value"><span id="valTemp">--</span><small>°C</small></div>
+        <div class="kpi-footer">Rata-rata: <span id="statAvgTemp">--</span> °C</div>
+      </article>
+
+      <article class="kpi-card">
+        <div class="kpi-header">
+          <span class="kpi-title">Tekanan Udara</span>
+          <span class="kpi-tag">Barometer</span>
+        </div>
+        <div class="kpi-value"><span id="valPressure">--</span><small>hPa</small></div>
+        <div class="kpi-footer">Topic: <code>{{ topic_sensor }}</code></div>
+      </article>
+    </section>
+
+    <!-- Charts & Control Grid -->
+    <section class="main-grid">
+      <div class="panel chart-panel">
+        <div class="panel-header">
+          <h3>Tren Kelembaban &amp; Kemiringan Tanah</h3>
+          <span class="panel-meta">40 pembacaan terakhir</span>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="moistureTiltChart"></canvas>
+        </div>
+      </div>
+
+      <div class="panel chart-panel">
+        <div class="panel-header">
+          <h3>Dinamika Orientasi (Pitch &amp; Roll)</h3>
+          <span class="panel-meta">40 pembacaan terakhir</span>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="orientationChart"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- Control & Logs Grid -->
+    <section class="bottom-grid">
+      <!-- ESP32 Control Panel -->
+      <div class="panel control-panel">
+        <div class="panel-header">
+          <h3>Kontrol Jarak Jauh ESP32</h3>
+          <code>{{ topic_control }}</code>
+        </div>
+
+        <div class="buzzer-mode-box">
+          <div class="buzzer-mode-info">
+            <span class="buzzer-mode-title">Buzzer Otomatis (Status AWAS)</span>
+            <span id="buzzerModeBadge" class="buzzer-mode-badge mode-auto">Mode: Otomatis</span>
+          </div>
+          <label class="switch" title="Aktifkan/Nonaktifkan Buzzer Otomatis saat status AWAS">
+            <input type="checkbox" id="autoBuzzerToggle" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="control-buttons">
+          <button class="btn btn-success" onclick="sendControl('BUZZER_AUTO', true)">
+            Aktifkan Otomatis
+          </button>
+          <button class="btn btn-secondary" onclick="sendControl('BUZZER_OFF', false)">
+            Nonaktifkan / Mute
+          </button>
+          <button class="btn btn-danger" onclick="sendControl('BUZZER_ON', true)">
+            Sirine Manual ON
+          </button>
+          <button class="btn btn-warning" onclick="sendControl('CALIBRATE', true)">
+            Kalibrasi Zero Tilt
+          </button>
+        </div>
+
+        <form id="customControlForm" class="custom-control-form">
+          <input
+            type="text"
+            id="customCommandInput"
+            placeholder="Perintah kustom (mis. SET_INTERVAL)"
+            required
+          />
+          <input
+            type="text"
+            id="customValueInput"
+            placeholder="Nilai (opsional)"
+          />
+          <button type="submit" class="btn btn-primary">Kirim</button>
+        </form>
+
+        <div id="controlFeedback" class="control-feedback" aria-live="polite"></div>
+
+        <h4 class="sub-heading">Riwayat Perintah Kontrol</h4>
+        <ul id="controlLogList" class="control-log-list">
+          <li class="empty-row">Belum ada perintah dikirim.</li>
+        </ul>
+      </div>
+
+      <!-- History Table -->
+      <div class="panel table-panel">
+        <div class="panel-header">
+          <h3>Riwayat Pembacaan Sensor</h3>
+          <div class="table-filters">
+            <label for="statusFilter">Filter Status:</label>
+            <select id="statusFilter">
+              <option value="ALL">Semua</option>
+              <option value="AMAN">AMAN</option>
+              <option value="WASPADA">WASPADA</option>
+              <option value="SIAGA">SIAGA</option>
+              <option value="AWAS">AWAS</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Waktu</th>
+                <th>Status</th>
+                <th>Soil Raw</th>
+                <th>Moisture</th>
+                <th>Δ Tilt</th>
+                <th>Δ Pitch</th>
+                <th>Δ Roll</th>
+                <th>Suhu</th>
+                <th>Tekanan</th>
+              </tr>
+            </thead>
+            <tbody id="historyTableBody">
+              <tr>
+                <td colspan="9" class="empty-row">Menunggu data masuk dari MQTT...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+</body>
+</html>
+
